@@ -47,6 +47,8 @@ public abstract class AbstractIndexConfiguration implements Indexer.IndexConfigu
   private static final String TYPE = "type";
   private static final String STATIC = "static";
   private static final String FIELD = "field";
+  private static final String STRING = "string";
+  private static final int FREE_TEXT_IGNORE_ABOVE = 256;
 
   private static final String LANGUAGE_TAG_UNDETERMINED = "und";
 
@@ -73,7 +75,19 @@ public abstract class AbstractIndexConfiguration implements Indexer.IndexConfigu
     restClient.performRequest(request);
   }
 
+  /**
+   * A copy of the target taxonomy, for building the index mapping. The provider returns the live taxonomy that RQL
+   * and the UI use, so the vocabularies that the mapping adds (and that replace a configured vocabulary of the same
+   * name) must go to the copy. The vocabularies are shared with the live taxonomy: read them, do not change them.
+   */
   protected Taxonomy getTaxonomy() {
+    Taxonomy live = getLiveTaxonomy();
+    Taxonomy copy = new Taxonomy(live.getName());
+    copy.setVocabularies(live.hasVocabularies() ? Lists.newArrayList(live.getVocabularies()) : Lists.newArrayList());
+    return copy;
+  }
+
+  private Taxonomy getLiveTaxonomy() {
     Taxonomy taxonomy = null;
     switch (getTarget()) {
       case VARIABLE:
@@ -178,6 +192,26 @@ public abstract class AbstractIndexConfiguration implements Indexer.IndexConfigu
     mapping.endObject();
   }
 
+  /**
+   * Same as {@link #createMappingWithAnalyzers(MappingBuilder, String, boolean)} but the keyword skips values longer
+   * than {@value #FREE_TEXT_IGNORE_ABOVE} characters, so that a long free text cannot fail the document indexing; the
+   * analyzed sub-field still indexes it.
+   */
+  private void createFreeTextMappingWithAnalyzers(MappingBuilder mapping, String name) throws IOException {
+    mapping
+        .startObject(name)
+        .field("type", KEYWORD)
+        .field("ignore_above", FREE_TEXT_IGNORE_ABOVE)
+        .startObject("fields")
+        .startObject("analyzed")
+        .field("type", "text")
+        .field("analyzer", "mica_index_analyzer")
+        .field("search_analyzer", "mica_search_analyzer")
+        .endObject()
+        .endObject()
+        .endObject();
+  }
+
   protected void appendMembershipProperties(MappingBuilder mapping) throws IOException {
     MappingBuilder membershipsMapping = mapping.startObject("memberships").startObject("properties");
     for (String role : configurationProvider.getRoles()) {
@@ -219,6 +253,9 @@ public abstract class AbstractIndexConfiguration implements Indexer.IndexConfigu
         Vocabulary v = node.getVocabulary();
         if (TRUE.equals(v.getAttributeValue(LOCALIZED))) {
           createLocalizedMappingWithAnalyzers(mapping, node.getName(), root && SORTABLE.contains(node.getName()));
+        } else if (!v.hasTerms() && TRUE.equals(v.getAttributeValue(STATIC)) && (Strings.isNullOrEmpty(v.getAttributeValue(TYPE)) || STRING.equalsIgnoreCase(v.getAttributeValue(TYPE)))) {
+          // free text (such as a person full name), missing type defaults to string as in RQL: searched through the analyzed sub-field
+          createFreeTextMappingWithAnalyzers(mapping, node.getName());
         } else if (v.hasTerms() || TRUE.equals(v.getAttributeValue(STATIC))) {
           createMappingWithoutAnalyzer(mapping, node.getName(), v.getAttributeValue(TYPE));
         }
@@ -265,9 +302,10 @@ public abstract class AbstractIndexConfiguration implements Indexer.IndexConfigu
     if (getTarget() != null) {
       SchemaNode root = new SchemaNode();
       taxonomy.getVocabularies().forEach(v -> {
-        String fieldName = v.getAttributeValue(FIELD);
-        if (!ignore.contains(fieldName)) {
-          fieldName = fieldName != null ? fieldName : v.getName();
+        // ignore applies to the explicit field only: a vocabulary without one (such as the core id) is still mapped
+        String field = v.getAttributeValue(FIELD);
+        if (field == null || !ignore.contains(field)) {
+          String fieldName = field != null ? field : v.getName();
           List<String> path = Lists.newArrayList(fieldName.split("\\."));
 
           if (TRUE.equals(v.getAttributeValue(LOCALIZED)) && "und".equals(path.get(path.size() - 1))) {

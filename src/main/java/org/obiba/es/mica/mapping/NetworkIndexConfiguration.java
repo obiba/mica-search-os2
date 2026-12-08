@@ -45,7 +45,7 @@ public class NetworkIndexConfiguration extends AbstractIndexConfiguration {
     }
   }
 
-  private MappingBuilder createMappingProperties() throws IOException {
+  MappingBuilder createMappingProperties() throws IOException {
     MappingBuilder mapping = MappingBuilder.jsonBuilder().startObject();
 
     mapping.startObject("properties");
