@@ -434,6 +434,19 @@ public class ESSearcher implements Searcher {
   }
 
   /**
+   * The sort of a documents page, see {@link #toSortOptions(List, Supplier)}, then the id so that the documents with
+   * the same value keep the same order from one page to the next.
+   */
+  static List<SortOptions> toDocumentsSortOptions(String sort, String order, Supplier<Predicate<String>> sortable) {
+    if ("id".equals(sort)) return toSortOptions(List.of(Map.entry(sort, order)), () -> f -> false);
+    List<SortOptions> sortOptions = toSortOptions(List.of(Map.entry(sort, order)), sortable);
+    sortOptions.add(SortOptions.of(s -> s.field(f -> f.field("id")
+        .unmappedType(org.opensearch.client.opensearch._types.mapping.FieldType.Keyword)
+        .order(org.opensearch.client.opensearch._types.SortOrder.Asc))));
+    return sortOptions;
+  }
+
+  /**
    * The sortable fields of the index mapping, fetched on first use only (a request to OpenSearch).
    */
   private Supplier<Predicate<String>> sortableFields(String indexName, String type) {
@@ -681,10 +694,10 @@ public class ESSearcher implements Searcher {
             : org.opensearch.client.opensearch._types.SortOrder
                 .valueOf(order.substring(0, 1).toUpperCase() + order.substring(1).toLowerCase());
 
-        SortOptions sortOption = sort != null
-            ? new SortOptions.Builder().field(FieldSort.of(s -> s.field(sort).order(sortOrder))).build()
-            : new SortOptions.Builder()
-                .score(score -> score.order(org.opensearch.client.opensearch._types.SortOrder.Desc)).build();
+        List<SortOptions> sortOptions = sort != null
+            ? toDocumentsSortOptions(sort, sortOrder.name(), sortableFields(indexName, type))
+            : List.of(new SortOptions.Builder()
+                .score(score -> score.order(org.opensearch.client.opensearch._types.SortOrder.Desc)).build());
 
         org.opensearch.client.opensearch._types.query_dsl.Query finalQuery = execQuery;
 
@@ -692,7 +705,7 @@ public class ESSearcher implements Searcher {
             .query(finalQuery)
             .from(from)
             .size(limit)
-            .sort(sortOption),
+            .sort(sortOptions),
             ObjectNode.class);
       } catch (IOException e) {
         log.error("Failed to get documents {} - {}", indexName, e);

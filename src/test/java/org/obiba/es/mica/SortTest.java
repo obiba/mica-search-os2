@@ -73,4 +73,23 @@ public class SortTest {
     });
     assertThat(calls.get()).isZero();
   }
+
+  @Test
+  public void test_documents_sort_sub_field_then_raw_field_then_id() {
+    List<FieldSort> sorts = ESSearcher.toDocumentsSortOptions("acronym.en", "Desc", () -> mapping(true)::isSortable)
+        .stream().map(SortOptions::field).toList();
+    assertThat(sorts).extracting(FieldSort::field).containsExactly("acronym.en.sort", "acronym.en", "id");
+    assertThat(sorts).extracting(FieldSort::order).containsExactly(SortOrder.Desc, SortOrder.Desc, SortOrder.Asc);
+  }
+
+  @Test
+  public void test_documents_sort_by_id_alone_without_mapping() {
+    AtomicInteger calls = new AtomicInteger();
+    List<SortOptions> sorts = ESSearcher.toDocumentsSortOptions("id", "Asc", () -> {
+      calls.incrementAndGet();
+      return f -> false;
+    });
+    assertThat(sorts).extracting(o -> o.field().field()).containsExactly("id");
+    assertThat(calls.get()).isZero();
+  }
 }
