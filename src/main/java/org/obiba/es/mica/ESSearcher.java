@@ -415,32 +415,50 @@ public class ESSearcher implements Searcher {
   }
 
   /**
-   * Translate the sort specifications. A field with the case-insensitive sort sub-field in the searched index is
-   * sorted on it, then on the field itself so that values differing only by case or accents keep a stable order.
+   * Translate the RQL sort specifications. A field other than _score gets the unmapped type and missing options, so
+   * that sorting on a field absent from the index mapping does not fail the search. A field with the case-insensitive
+   * sort sub-field in the searched index is sorted on it, then on the field itself so that values differing only by
+   * case or accents keep a stable order.
    *
    * @param sortable sortable field predicate, fetched only when a field (other than _score) is sorted
    */
   static List<SortOptions> toSortOptions(List<Map.Entry<String, String>> sorts,
                                          Supplier<Predicate<String>> sortable) {
+    return toSortOptions(sorts, sortable, true);
+  }
+
+  private static List<SortOptions> toSortOptions(List<Map.Entry<String, String>> sorts,
+                                                 Supplier<Predicate<String>> sortable, boolean lenient) {
     List<SortOptions> sortOptions = new ArrayList<>();
     for (Map.Entry<String, String> sort : sorts) {
       String fieldName = sort.getKey();
       org.opensearch.client.opensearch._types.SortOrder order =
           org.opensearch.client.opensearch._types.SortOrder.valueOf(sort.getValue());
-      if (!"_score".equals(fieldName) && sortable.get().test(fieldName))
-        sortOptions.add(SortOptions.of(s -> s.field(f -> f.field(fieldName + ".sort").order(order))));
-      sortOptions.add(SortOptions.of(s -> s.field(f -> f.field(fieldName).order(order))));
+      boolean score = "_score".equals(fieldName);
+      if (!score && sortable.get().test(fieldName))
+        sortOptions.add(toSortOption(fieldName + ".sort", order, lenient));
+      sortOptions.add(toSortOption(fieldName, order, lenient && !score));
     }
     return sortOptions;
   }
 
+  private static SortOptions toSortOption(String fieldName, org.opensearch.client.opensearch._types.SortOrder order,
+                                          boolean lenient) {
+    return SortOptions.of(s -> s.field(f -> {
+      f.field(fieldName).order(order);
+      if (lenient) f.unmappedType(org.opensearch.client.opensearch._types.mapping.FieldType.Keyword)
+          .missing(FieldValue.of("_last"));
+      return f;
+    }));
+  }
+
   /**
-   * The sort of a documents page, see {@link #toSortOptions(List, Supplier)}, then the id so that the documents with
-   * the same value keep the same order from one page to the next.
+   * The sort of a documents page, see {@link #toSortOptions(List, Supplier)} but without the unmapped type and missing
+   * options, then the id so that the documents with the same value keep the same order from one page to the next.
    */
   static List<SortOptions> toDocumentsSortOptions(String sort, String order, Supplier<Predicate<String>> sortable) {
-    if ("id".equals(sort)) return toSortOptions(List.of(Map.entry(sort, order)), () -> f -> false);
-    List<SortOptions> sortOptions = toSortOptions(List.of(Map.entry(sort, order)), sortable);
+    if ("id".equals(sort)) return toSortOptions(List.of(Map.entry(sort, order)), () -> f -> false, false);
+    List<SortOptions> sortOptions = toSortOptions(List.of(Map.entry(sort, order)), sortable, false);
     sortOptions.add(SortOptions.of(s -> s.field(f -> f.field("id")
         .unmappedType(org.opensearch.client.opensearch._types.mapping.FieldType.Keyword)
         .order(org.opensearch.client.opensearch._types.SortOrder.Asc))));
@@ -706,6 +724,8 @@ public class ESSearcher implements Searcher {
             .query(finalQuery)
             .from(from)
             .size(limit)
+            // the exact total, not capped at 10000, so that the last pages of a long list can be reached
+            .trackTotalHits(t -> t.enabled(true))
             .sort(sortOptions),
             ObjectNode.class);
       } catch (IOException e) {

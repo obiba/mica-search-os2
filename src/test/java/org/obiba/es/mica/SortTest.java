@@ -18,6 +18,7 @@ import org.obiba.es.mica.query.RQLQuery;
 import org.opensearch.client.opensearch._types.FieldSort;
 import org.opensearch.client.opensearch._types.SortOptions;
 import org.opensearch.client.opensearch._types.SortOrder;
+import org.opensearch.client.opensearch._types.mapping.FieldType;
 
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -62,6 +63,27 @@ public class SortTest {
         () -> mapping(true)::isSortable).stream().map(SortOptions::field).toList();
     assertThat(sorts).extracting(FieldSort::field).containsExactly("acronym.en.sort", "acronym.en", "id");
     assertThat(sorts).extracting(FieldSort::order).containsExactly(SortOrder.Desc, SortOrder.Desc, SortOrder.Asc);
+  }
+
+  @Test
+  public void test_rql_sort_tolerates_unmapped_fields_except_score() {
+    List<FieldSort> sorts = ESSearcher.toSortOptions(
+        new RQLQuery("study(sort(-acronym.en,populationWeight,_score))").getSortBuilders(),
+        () -> mapping(true)::isSortable).stream().map(SortOptions::field).toList();
+    assertThat(sorts).extracting(FieldSort::field)
+        .containsExactly("acronym.en.sort", "acronym.en", "populationWeight", "_score");
+    assertThat(sorts).extracting(FieldSort::unmappedType)
+        .containsExactly(FieldType.Keyword, FieldType.Keyword, FieldType.Keyword, null);
+    assertThat(sorts).extracting(s -> s.missing() == null ? null : s.missing().stringValue())
+        .containsExactly("_last", "_last", "_last", null);
+  }
+
+  @Test
+  public void test_documents_sort_without_missing_option() {
+    List<FieldSort> sorts = ESSearcher.toDocumentsSortOptions("acronym.en", "Asc", () -> mapping(true)::isSortable)
+        .stream().map(SortOptions::field).toList();
+    assertThat(sorts).hasSize(3).allMatch(s -> s.missing() == null && s.unmappedType() == null
+        || "id".equals(s.field()));
   }
 
   @Test
