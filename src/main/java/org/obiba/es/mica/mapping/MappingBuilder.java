@@ -70,6 +70,11 @@ public class MappingBuilder {
     return this;
   }
 
+  public MappingBuilder field(String name, int value) throws IOException {
+    generator.writeNumberField(name, value);
+    return this;
+  }
+
   public MappingBuilder field(String name) throws IOException {
     generator.writeFieldName(name);
     return this;

@@ -24,7 +24,7 @@ index:
         tokenizer:
             mica_char_group_tokenizer:
                 type: char_group
-                tokenize_on_chars: ["whitespace", "-", "_"]
+                tokenize_on_chars: ["whitespace"]
         normalizer:
             lowercase_normalizer:
                 type: custom

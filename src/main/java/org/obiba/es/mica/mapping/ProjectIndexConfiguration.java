@@ -43,7 +43,7 @@ public class ProjectIndexConfiguration extends AbstractIndexConfiguration {
     }
   }
 
-  private MappingBuilder createMappingProperties() throws IOException {
+  MappingBuilder createMappingProperties() throws IOException {
     MappingBuilder mapping = MappingBuilder.jsonBuilder().startObject();
 
     // properties
@@ -51,8 +51,9 @@ public class ProjectIndexConfiguration extends AbstractIndexConfiguration {
     mapping.startObject("id").field("type", "keyword").endObject();
     createMappingWithoutAnalyzer(mapping, "dataAccessRequestId");
     appendMembershipProperties(mapping);
+    // the title gets the case-insensitive sort sub-field, as the names of the other documents
     Stream.of(Indexer.PROJECT_LOCALIZED_ANALYZED_FIELDS)
-        .forEach(field -> createLocalizedMappingWithAnalyzers(mapping, field));
+        .forEach(field -> createLocalizedMappingWithAnalyzers(mapping, field, "title".equals(field)));
     mapping.endObject();
 
     mapping.endObject();
